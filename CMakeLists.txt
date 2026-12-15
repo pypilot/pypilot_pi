@@ -18,7 +18,7 @@
 ## *   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,                                       *
 ## *   xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx                                       *
 #-----------------------------------------------------------------------------
-# Frontend2 Author: Jon Gough Testplugin(TP) v1.0.358.1 21/01/2026 DD/MM/YYYY
+# Frontend2 Author: Jon Gough Testplugin(TP) v1.0.368. 11/12/2026 DD/MM/YYYY
 # buildCI:yes useODAPI:no validateJSON:no
 # ---------------------------------------------------------------------------
 ## -- When changing this file do NOT change the order of the sections.    -- ##
@@ -30,18 +30,30 @@
 set(CMLOC "CMakeLists: ")
 
 # define minimum cmake version
-cmake_minimum_required(VERSION 3.5.1)
+cmake_minimum_required(VERSION 3.15)
 if(COMMAND cmake_policy)
   if (POLICY CMP0043)
     cmake_policy(SET CMP0043 NEW)
   endif (POLICY CMP0043)
   cmake_policy(SET CMP0048 NEW)
+  if (POLICY CMP0068)
+    cmake_policy(SET CMP0068 NEW)
+  endif (POLICY CMP0068)
   if (POLICY CMP0076)
     cmake_policy(SET CMP0076 NEW)
   endif (POLICY CMP0076)
   if (POLICY CMP0077)
     cmake_policy(SET CMP0077 NEW)
   endif (POLICY CMP0077)
+  if (POLICY CMP0079)
+    cmake_policy(SET CMP0079 NEW)
+  endif (POLICY CMP0079)
+  if (POLICY CMP0175)
+    cmake_policy(SET CMP0175 NEW)
+  endif (POLICY CMP0175)
+  if (POLICY CMP0177)
+    cmake_policy(SET CMP0177 NEW)
+  endif (POLICY CMP0177)
 endif (COMMAND cmake_policy)
 
 # set for vscode/vscodium
@@ -54,6 +66,8 @@ set(TITLE_NAME "PYPILOT")
 set(PACKAGE_CONTACT "Sean D'Epagnier")
 set(PACKAGE "pypilot")
 set(SHORT_DESCRIPTION "pypilot PlugIn for OpenCPN")
+
+
 set(LONG_DESCRIPTION
 "Control the free software autopilot pypilot. See http://pypilot.org for more details. \\nThe plugin connects to pypilot directly implementing a control interface to configure, \\ncalibrate and command pypilot from opencpn. For more control and tuning route-following \\nlogic, consider the autopilot route plugin."
 )
@@ -61,14 +75,18 @@ set(LONG_DESCRIPTION
 
 set(VERSION_MAJOR "0")
 set(VERSION_MINOR "53")
-set(VERSION_PATCH "4")
+set(VERSION_PATCH "5")
 set(VERSION_TWEAK "0")
-set(VERSION_DATE  "25/01/2026")#DD/MM/YYYY format
+set(VERSION_DATE  "14/12/2026")#DD/MM/YYYY format
 set(OCPN_MIN_VERSION "ov58")
 
 set(OCPN_API_VERSION_MAJOR "1")
 set(OCPN_API_VERSION_MINOR "18")
-set(TP_COMMENT " Release using CI")
+
+set(WX_VER "32")
+set(WX_VER_PATCH "8")
+
+set(TP_COMMENT "  * Release using CI")
 
 set(PARENT "opencpn")
 
@@ -155,7 +173,7 @@ include("PluginConfigure")
 
 add_definitions(-DUSE_S57)
 
-## ----- Section above - Add your project SET(SRCS and SET(HDRS  etc.-------##
+## ---- Section Below - Add your project SET(SRCS and SET(HDRS  etc..
 
 
 SET(SRCS
@@ -207,7 +225,7 @@ endif (QT_ANDROID)
 ## This add_library  can be used in conditionals below.
 ##=============================================================
 
-set(SRC ${SRCS} ${HDRS})
+set(SRC ${SRCS} ${HDRS} )
 
 ##=============================================================
 ## Modify/configure 'Include' Directories below for the Plugin
@@ -215,8 +233,8 @@ set(SRC ${SRCS} ${HDRS})
 
 include_directories(BEFORE ${PROJECT_SOURCE_DIR}/include)
 
-## Change target_sources to match your project needs.
-##==============================================================
+# Change target_sources to match your project needs.
+# ==============================================================
 
 set( servdisc_SRC
         libs/wxservdisc/src/1035.c
@@ -240,7 +258,7 @@ if (NOT OCPN_FLATPAK_CONFIG)
     target_link_libraries(${PACKAGE_NAME} windows::headers)
   endif (WIN32)
 
-  add_subdirectory(opencpn-libs/api-18)
+  add_subdirectory(opencpn-libs/api-${OCPN_API_VERSION_MINOR})
   target_link_libraries(${PACKAGE_NAME} ocpn::api)
 
   add_subdirectory(opencpn-libs/tinyxml)
@@ -282,6 +300,7 @@ include("PluginPackage")
 
 ##================================================================
 ## ----- Do not change section above - needed to configure build process --##
+
 
 message(STATUS "${CMLOC}include directories: ")
 get_property(
