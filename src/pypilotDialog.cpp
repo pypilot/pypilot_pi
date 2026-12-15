@@ -407,7 +407,7 @@ void pypilotDialog::OnManualEvents( wxMouseEvent& event )
         m_ManualCommand = speed;
         if(!m_ManualTimer.IsRunning()) {
             m_ManualTimeout = wxDateTime::UNow();
-            wxTimerEvent e;
+            wxTimerEvent e(m_ManualTimer);
             OnManualTimer(e);
             m_ManualTimer.Start(timeout);
         }
