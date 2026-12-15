@@ -30,12 +30,17 @@ parameters:
 # (ci/circleci_jobs.py: every job with a deploy-code step), and
 # publication-contracts checks that every workflow builds the same jobs.
 #
-#   build-android-arm64
+#   build-android-arm64, build-android-armhf
 #   build-macos-universal
 #   build-msvc-wx32-2022, build-msvc-wx33-win64
-#   build-flatpak-x86_64-<sdk>, build-flatpak-aarch64-<sdk>   sdk: 24.08 25.08 26.08
+#   build-flatpak-x86_64-<sdk>, build-flatpak-aarch64-<sdk>   sdk: 22.08 24.08 25.08 26.08
 #   build-debian-x86_64-<release>, build-debian-arm64-<release>
 #                                              release: bookworm trixie forky
+#   build-debian-armhf-<release>               release: bookworm trixie
+#   build-ubuntu-x86_64-jammy
+#
+# pypilot_pi adds these to the TP template's jobs, mainly for 32-bit Raspberry Pi:
+# build-android-armhf, build-debian-armhf, build-ubuntu-x86_64-jammy, Flatpak 22.08.
 
 # Pushes to other branches: alpha builds, uploaded automatically once every
 # platform has built and passed the publication checks.
@@ -69,6 +74,8 @@ workflows:
         jobs:
           - build-android-arm64:
               <<: *std-filters
+          - build-android-armhf:
+              <<: *std-filters
           - build-macos-universal:
               <<: *std-filters
           - build-msvc-wx32-2022:
@@ -77,11 +84,11 @@ workflows:
               <<: *std-filters
           - build-flatpak-x86_64:
               name: build-flatpak-x86_64-<< matrix.sdk >>
-              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              matrix: {parameters: {sdk: ["22.08", "24.08", "25.08", "26.08"]}}
               <<: *std-filters
           - build-flatpak-aarch64:
               name: build-flatpak-aarch64-<< matrix.sdk >>
-              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              matrix: {parameters: {sdk: ["22.08", "24.08", "25.08", "26.08"]}}
               <<: *std-filters
           - build-debian-x86_64:
               name: build-debian-x86_64-<< matrix.release >>
@@ -91,9 +98,16 @@ workflows:
               name: build-debian-arm64-<< matrix.release >>
               matrix: {parameters: {release: [bookworm, trixie, forky]}}
               <<: *std-filters
+          - build-debian-armhf:
+              name: build-debian-armhf-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie]}}
+              <<: *std-filters
+          - build-ubuntu-x86_64-jammy:
+              <<: *std-filters
           - publication-stage:
               requires: &all-builds
                 - build-android-arm64
+                - build-android-armhf
                 - build-macos-universal
                 - build-msvc-wx32-2022
                 - build-msvc-wx33-win64
@@ -101,6 +115,8 @@ workflows:
                 - build-flatpak-aarch64
                 - build-debian-x86_64
                 - build-debian-arm64
+                - build-debian-armhf
+                - build-ubuntu-x86_64-jammy
               <<: *std-filters
           - publication-upload:
               requires: [publication-stage]
@@ -116,6 +132,8 @@ workflows:
               <<: *release-filters
           - build-android-arm64:
               <<: *release-filters
+          - build-android-armhf:
+              <<: *release-filters
           - build-macos-universal:
               <<: *release-filters
           - build-msvc-wx32-2022:
@@ -124,11 +142,11 @@ workflows:
               <<: *release-filters
           - build-flatpak-x86_64:
               name: build-flatpak-x86_64-<< matrix.sdk >>
-              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              matrix: {parameters: {sdk: ["22.08", "24.08", "25.08", "26.08"]}}
               <<: *release-filters
           - build-flatpak-aarch64:
               name: build-flatpak-aarch64-<< matrix.sdk >>
-              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              matrix: {parameters: {sdk: ["22.08", "24.08", "25.08", "26.08"]}}
               <<: *release-filters
           - build-debian-x86_64:
               name: build-debian-x86_64-<< matrix.release >>
@@ -138,11 +156,18 @@ workflows:
               name: build-debian-arm64-<< matrix.release >>
               matrix: {parameters: {release: [bookworm, trixie, forky]}}
               <<: *release-filters
+          - build-debian-armhf:
+              name: build-debian-armhf-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie]}}
+              <<: *release-filters
+          - build-ubuntu-x86_64-jammy:
+              <<: *release-filters
           - stage-publication:
               requires:
                 - publication-contracts
                 - publication-preflight
                 - build-android-arm64
+                - build-android-armhf
                 - build-macos-universal
                 - build-msvc-wx32-2022
                 - build-msvc-wx33-win64
@@ -150,6 +175,8 @@ workflows:
                 - build-flatpak-aarch64
                 - build-debian-x86_64
                 - build-debian-arm64
+                - build-debian-armhf
+                - build-ubuntu-x86_64-jammy
               <<: *release-filters
           # Early catalogue check, before the approval: a downgrade, an already
           # catalogued version or a schema problem stops the release here.
@@ -181,6 +208,8 @@ workflows:
         jobs:
           - build-android-arm64:
               <<: *tag-filters
+          - build-android-armhf:
+              <<: *tag-filters
           - build-macos-universal:
               <<: *tag-filters
           - build-msvc-wx32-2022:
@@ -189,11 +218,11 @@ workflows:
               <<: *tag-filters
           - build-flatpak-x86_64:
               name: build-flatpak-x86_64-<< matrix.sdk >>
-              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              matrix: {parameters: {sdk: ["22.08", "24.08", "25.08", "26.08"]}}
               <<: *tag-filters
           - build-flatpak-aarch64:
               name: build-flatpak-aarch64-<< matrix.sdk >>
-              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              matrix: {parameters: {sdk: ["22.08", "24.08", "25.08", "26.08"]}}
               <<: *tag-filters
           - build-debian-x86_64:
               name: build-debian-x86_64-<< matrix.release >>
@@ -202,6 +231,12 @@ workflows:
           - build-debian-arm64:
               name: build-debian-arm64-<< matrix.release >>
               matrix: {parameters: {release: [bookworm, trixie, forky]}}
+              <<: *tag-filters
+          - build-debian-armhf:
+              name: build-debian-armhf-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie]}}
+              <<: *tag-filters
+          - build-ubuntu-x86_64-jammy:
               <<: *tag-filters
           - publication-stage:
               requires: *all-builds
@@ -220,21 +255,26 @@ workflows:
         when: << pipeline.parameters.only >>
         jobs:
           - build-android-arm64
+          - build-android-armhf
           - build-macos-universal
           - build-msvc-wx32-2022
           - build-msvc-wx33-win64
           - build-flatpak-x86_64:
               name: build-flatpak-x86_64-<< matrix.sdk >>
-              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              matrix: {parameters: {sdk: ["22.08", "24.08", "25.08", "26.08"]}}
           - build-flatpak-aarch64:
               name: build-flatpak-aarch64-<< matrix.sdk >>
-              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              matrix: {parameters: {sdk: ["22.08", "24.08", "25.08", "26.08"]}}
           - build-debian-x86_64:
               name: build-debian-x86_64-<< matrix.release >>
               matrix: {parameters: {release: [bookworm, trixie, forky]}}
           - build-debian-arm64:
               name: build-debian-arm64-<< matrix.release >>
               matrix: {parameters: {release: [bookworm, trixie, forky]}}
+          - build-debian-armhf:
+              name: build-debian-armhf-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie]}}
+          - build-ubuntu-x86_64-jammy
 
 orbs:
     cloudsmith: cloudsmith/cloudsmith@3.0.0
@@ -540,6 +580,20 @@ jobs:
         - run: chmod a+x ci/*.sh
         - run: bash ci/circleci-build-android-arm64.sh
         - deploy-code
+    build-android-armhf:
+        docker:
+        - image: cimg/android:2022.12-ndk
+        resource_class: large
+        environment:
+            OCPN_TARGET: android-armhf
+            DEPLOY_USE_ORB: true
+            INSTALL_PYTHON: true
+        steps:
+        - skip-unless-selected
+        - checkout
+        - run: chmod a+x ci/*.sh
+        - run: bash ci/circleci-build-android-armhf.sh
+        - deploy-code
     build-macos-universal:
         macos:
             xcode: 15.4.0
@@ -696,4 +750,48 @@ jobs:
         - run:
             command: ci/circleci-build-ubuntu-docker.sh
             no_output_timeout: 30m
+        - deploy-code
+    # 32-bit Raspberry Pi OS / Debian.
+    build-debian-armhf:
+        parameters:
+            release: {type: string}
+        machine:
+            image: ubuntu-2204:current
+            resource_class: arm.medium
+        environment:
+            OCPN_TARGET: << parameters.release >>-armhf
+            DOCKER_IMAGE: arm32v7/debian:<< parameters.release >>
+            BUILD_FLAGS: -j3
+            BUILD_ENV: debian
+            BUILD_GTK3: true
+            WX_VER: 32
+            DEPLOY_USE_ORB: true
+        steps:
+        - skip-unless-selected
+        - checkout
+        - run: chmod a+x ci/*.sh
+        - run:
+            command: ci/circleci-build-ubuntu-docker.sh
+            no_output_timeout: 30m
+        - deploy-code
+    build-ubuntu-x86_64-jammy:
+        docker:
+        - image: cimg/base:edge-22.04
+        environment:
+            OCPN_TARGET: jammy
+            BUILD_ENV: ubuntu
+            BUILD_GTK3: true
+            WX_VER: 32
+            DEPLOY_USE_ORB: true
+        steps:
+        - skip-unless-selected
+        - checkout
+        - run:
+            name: "Update apt sources"
+            command: |
+              echo "deb-src http://us.archive.ubuntu.com/ubuntu/ jammy main" | sudo tee -a /etc/apt/sources.list
+              echo "deb-src http://us.archive.ubuntu.com/ubuntu/ jammy-updates main" | sudo tee -a /etc/apt/sources.list
+              echo "deb [trusted=yes] https://ppa.launchpadcontent.net/opencpn/opencpn/ubuntu/ jammy main" | sudo tee -a /etc/apt/sources.list
+        - run: chmod a+x ci/*.sh
+        - run: ci/circleci-build-debian.sh
         - deploy-code
