@@ -33,7 +33,7 @@ if (OCPN_FLATPAK_CONFIG)
     TARGET flatpak-pkg
     COMMAND
       ${TAR} -czf
-      ${PKG_NVR}-${ARCH}${PKG_TARGET_WX_VER}_${PKG_TARGET_NVR}.tar.gz --verbose
+      ${PACKAGING_NAME_XML}.tar.gz --verbose
       --transform 's|.*/files/|${PACKAGE}-flatpak-${PACKAGE_VERSION}/|'
       ${CMAKE_CURRENT_BINARY_DIR}/app/files
     COMMAND chmod -R a+wr ../build
@@ -41,7 +41,7 @@ if (OCPN_FLATPAK_CONFIG)
 
   message(
     STATUS
-      "${CMLOC}Zip file name: ${PKG_NVR}-${ARCH}${PKG_TARGET_WX_VER}_${PKG_TARGET_NVR}.tar.gz"
+      "${CMLOC}Zip file name: ${PACKAGING_NAME_XML}.tar.gz"
   )
   set(CMLOC ${SAVE_CMLOC})
   return()

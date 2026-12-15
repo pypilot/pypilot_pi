@@ -5,6 +5,12 @@
 set(SAVE_CMLOC ${CMLOC})
 set(CMLOC "PluginLocalization: ")
 
+# Force absolute msgfmt path from build script (MSVC fix)
+if (DEFINED GETTEXT_MSGFMT_EXECUTABLE AND EXISTS "${GETTEXT_MSGFMT_EXECUTABLE}")
+    set(MSGFMT_EXECUTABLE "${GETTEXT_MSGFMT_EXECUTABLE}" CACHE FILEPATH "msgfmt.exe" FORCE)
+endif ()
+
+
 if (OCPN_FLATPAK_CONFIG)
   set(CMLOC ${SAVE_CMLOC})
   return()
@@ -112,7 +118,7 @@ macro (GETTEXT_BUILD_MO)
 
     add_custom_command(
       OUTPUT ${_gmoFile}
-      COMMAND ${GETTEXT_MSGFMT_EXECUTABLE} --check -o ${_gmoFile} ${_absFile}
+	  COMMAND ${MSGFMT_EXECUTABLE} --check -o ${_gmoFile} ${_absFile}
       COMMAND ${CMAKE_COMMAND} -E copy ${_gmoFile}
               "Resources/${_poBasename}.lproj/opencpn-${PACKAGE_NAME}.mo"
       DEPENDS ${_absFile}
@@ -145,7 +151,7 @@ macro (GETTEXT_BUILD_MO)
   endforeach (_poFile)
 endmacro (GETTEXT_BUILD_MO)
 
-if (GETTEXT_MSGFMT_EXECUTABLE)
+if (MSGFMT_EXECUTABLE)
   file(GLOB PACKAGE_PO_FILES po/*.po)
   gettext_build_mo(${PACKAGE_PO_FILES})
   add_custom_target(
@@ -154,6 +160,6 @@ if (GETTEXT_MSGFMT_EXECUTABLE)
     DEPENDS ${_gmoFiles}
   )
   add_dependencies(${PACKAGE_NAME} ${I18N_NAME}-i18n)
-endif (GETTEXT_MSGFMT_EXECUTABLE)
+endif (MSGFMT_EXECUTABLE)
 
 set(CMLOC ${SAVE_CMLOC})

@@ -259,11 +259,15 @@ else ()
   if (MINGW)
     set(PKG_TARGET_ARCH "-x86_64")
   else (MINGW)
-    set(PKG_TARGET_ARCH "")
+    if (OCPN_ARCH MATCHES "x64")
+        set(PKG_TARGET_ARCH "-64")
+    else ()
+        set(PKG_TARGET_ARCH "")
+    endif ()
   endif (MINGW)
 endif ()
 
-message(STATUS "${CMLOC}ARCH: ${ARCH}")
+message(STATUS "${CMLOC}ARCH: ${ARCH}, PKG_TARGET_ARCH: ${PKG_TARGET_ARCH}")
 
 if ("${PKG_BUILD_TARGET}" STREQUAL "")
   set(PKG_BUILD_TARGET "${PKG_TARGET}")
@@ -434,9 +438,16 @@ endif ()
 message(STATUS "${CMLOC}PACKAGING_NAME: ${PACKAGING_NAME}")
 message(STATUS "${CMLOC}PACKAGING_NAME_XML: ${PACKAGING_NAME_XML}")
 
-set(PKG_TARGET_FULL
-    "${PKG_TARGET}${PKG_TARGET_GTK}${PKG_TARGET_WX_VER}${PKG_TARGET_ARCH}"
-)
+message(STATUS "${CMLOC}PKG_TARGET: ${PKG_TARGET}, OCPN_ARCH: $ENV{OCPN_ARCH}")
+#if (PKG_TARGET MATCHES "MSVC" AND ENV{OCPN_ARCH} MATCHES "x64")
+if (MSVC AND "$ENV{OCPN_ARCH}" STREQUAL "64")
+    message(STATUS "${CMLOC}Setting PKG_TARGET_FULL for x64")
+    set(PKG_TARGET_FULL "${PKG_TARGET}-$ENV{OCPN_ARCH}")
+    set(PKG_BUILD_TARGET "${PKG_TARGET}")
+else ()
+    message(STATUS "${CMLOC}Setting PKG_TARGET_FULL for non x64")
+    set(PKG_TARGET_FULL "${PKG_TARGET}${PKG_TARGET_GTK}${PKG_TARGET_WX_VER}${PKG_TARGET_ARCH}")
+endif ()
 message(STATUS "${CMLOC}PKG_TARGET_FULL: ${PKG_TARGET_FULL}")
 message(STATUS "${CMLOC}PKG_BUILD_TARGET: ${PKG_BUILD_TARGET}")
 message(STATUS "${CMLOC}PKG_BUILD_GTK: ${PKG_TARGET_GTK}")
@@ -454,6 +465,7 @@ configure_file(
   ${PROJECT_SOURCE_DIR}/cmake/in-files/cloudsmith-upload.sh.in
   ${CMAKE_CURRENT_BINARY_DIR}/cloudsmith-upload.sh @ONLY
 )
+
 configure_file(
   ${PROJECT_SOURCE_DIR}/cmake/in-files/PluginCPackOptions.cmake.in
   ${CMAKE_CURRENT_BINARY_DIR}/PluginCPackOptions.cmake @ONLY
@@ -731,6 +743,7 @@ if (NOT QT_ANDROID)
   set(WXWIDGETS_FORCE_VERSION
       CACHE STRING "Force usage of a specific wxWidgets version."
   )
+  message(STATUS "${CMLOC}WX_VER: $ENV{WX_VER}")
   if (NOT "$ENV{WX_VER}" STREQUAL "")
     string(LENGTH $ENV{WX_VER} WX_VER_LEN)
     string(SUBSTRING $ENV{WX_VER} 0 1 MAJOR)

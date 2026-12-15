@@ -3,78 +3,265 @@ version: 2.1
 
 parameters:
     run_workflow_deploy:
+        # false: build, stage and check everything, but upload nothing
         type: boolean
         default: true
+    catalogue_fork:
+        # fork of OpenCPN/plugins the catalogue PR branch is pushed to
+        type: string
+        default: rgleason/plugins
+    catalogue_base:
+        # OpenCPN/plugins branch the catalogue PR targets
+        type: enum
+        enum: [master, Beta, Alpha, Experimental]
+        default: master
 
+    only:
+        # Empty: the normal workflows run every build. One or more words, e.g.
+        # "debian", "trixie", "flatpak-aarch64" or "msvc macos": only the build
+        # jobs whose names contain one of the words run, in the "selected"
+        # workflow, and nothing is uploaded or released.
+        type: string
+        default: ""
+
+# The build jobs, one entry per kind of build. A matrix runs the same job once per
+# value: to add or drop an OS version, edit its list in every workflow below. This
+# file is the only list of build jobs: the publication scripts read it
+# (ci/circleci_jobs.py: every job with a deploy-code step), and
+# publication-contracts checks that every workflow builds the same jobs.
+#
+#   build-android-arm64
+#   build-macos-universal
+#   build-msvc-wx32-2022, build-msvc-wx33-win64
+#   build-flatpak-x86_64-<sdk>, build-flatpak-aarch64-<sdk>   sdk: 24.08 25.08 26.08
+#   build-debian-x86_64-<release>, build-debian-arm64-<release>
+#                                              release: bookworm trixie forky
+
+# Pushes to other branches: alpha builds, uploaded automatically once every
+# platform has built and passed the publication checks.
 std-filters: &std-filters
     filters:
         branches:
             ignore:
+            - master
             - devel
             - tmp
+# Push to master: a prod release, the same way as weather_routing_pi (its scripts,
+# adapted; ci/RELEASE-PIPELINE.md). One approval, then Cloudsmith prod and the
+# OpenCPN/plugins catalogue PR. Plugin details: CMakeLists.txt (ci/plugin_identity.py).
+release-filters: &release-filters
+    filters:
+        branches:
+            only: master
+# Tag pushes: beta releases (tag as the version), unchanged: they stop for approval
+# before anything is uploaded. Beta never goes to the OpenCPN catalogue.
+tag-filters: &tag-filters
+    filters:
+        branches:
+            ignore: /.*/
         tags:
             only: /.*/
 
 workflows:
+    # Alpha: any branch except master, devel, tmp.
     build_all:
+        unless: << pipeline.parameters.only >>
         jobs:
-## ----------------------
-## OpenCPN 5.8 Plugins  (Also work in 5.10)
-## ----------------------
           - build-android-arm64:
-              <<: *std-filters
-          - build-android-armhf:
-                <<: *std-filters
-          - build-flatpak-aarch64-2208:
-              <<: *std-filters
-          - build-flatpak-x86-2208:
-              <<: *std-filters
-          - build-flatpak-aarch64-2408:
-              <<: *std-filters
-          - build-flatpak-aarch64-2508:
-              <<: *std-filters
-          - build-flatpak-x86-2408:
-              <<: *std-filters
-          - build-msvc-wx32-2022:
-              <<: *std-filters
-          - build-debian-armhf-13-trixie:
-              <<: *std-filters
-          - build-debian-arm64-13-trixie:
-              <<: *std-filters
-          - build-debian-x86_64-13-trixie:
-              <<: *std-filters
-          - build-debian-arm64-12-bookworm:
-              <<: *std-filters
-          - build-debian-armhf-12-bookworm:
-              <<: *std-filters
-          - build-debian-x86_64-12-bookworm:
-              <<: *std-filters
-          - build-debian-armhf-11-bullseye:
-              <<: *std-filters
-          - build-debian-arm64-11-bullseye:
-              <<: *std-filters
-          - build-debian-x86_64-11-bullseye:
-             <<: *std-filters
-## KEEP needed for Jammy with wx32
-          - build-ubuntu-x86_64-2204-jammy:
               <<: *std-filters
           - build-macos-universal:
               <<: *std-filters
-
-## -------------------------------------------
-## OpenCPN 5.6.2 Plugins  Frozen - 28/05/2023
-## ------------------------------------------
-## Circleci will not build for macos 11 so removed - 18/10/2023
-          - build-msvc-2022:
+          - build-msvc-wx32-2022:
+              <<: *std-filters
+          - build-msvc-wx33-win64:
+              <<: *std-filters
+          - build-flatpak-x86_64:
+              name: build-flatpak-x86_64-<< matrix.sdk >>
+              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              <<: *std-filters
+          - build-flatpak-aarch64:
+              name: build-flatpak-aarch64-<< matrix.sdk >>
+              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              <<: *std-filters
+          - build-debian-x86_64:
+              name: build-debian-x86_64-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie, forky]}}
+              <<: *std-filters
+          - build-debian-arm64:
+              name: build-debian-arm64-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie, forky]}}
+              <<: *std-filters
+          - publication-stage:
+              requires: &all-builds
+                - build-android-arm64
+                - build-macos-universal
+                - build-msvc-wx32-2022
+                - build-msvc-wx33-win64
+                - build-flatpak-x86_64
+                - build-flatpak-aarch64
+                - build-debian-x86_64
+                - build-debian-arm64
+              <<: *std-filters
+          - publication-upload:
+              requires: [publication-stage]
               <<: *std-filters
 
+    # Prod: push to master. One approval, then Cloudsmith prod and the catalogue PR.
+    release:
+        unless: << pipeline.parameters.only >>
+        jobs:
+          - publication-contracts:
+              <<: *release-filters
+          - publication-preflight:
+              <<: *release-filters
+          - build-android-arm64:
+              <<: *release-filters
+          - build-macos-universal:
+              <<: *release-filters
+          - build-msvc-wx32-2022:
+              <<: *release-filters
+          - build-msvc-wx33-win64:
+              <<: *release-filters
+          - build-flatpak-x86_64:
+              name: build-flatpak-x86_64-<< matrix.sdk >>
+              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              <<: *release-filters
+          - build-flatpak-aarch64:
+              name: build-flatpak-aarch64-<< matrix.sdk >>
+              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              <<: *release-filters
+          - build-debian-x86_64:
+              name: build-debian-x86_64-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie, forky]}}
+              <<: *release-filters
+          - build-debian-arm64:
+              name: build-debian-arm64-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie, forky]}}
+              <<: *release-filters
+          - stage-publication:
+              requires:
+                - publication-contracts
+                - publication-preflight
+                - build-android-arm64
+                - build-macos-universal
+                - build-msvc-wx32-2022
+                - build-msvc-wx33-win64
+                - build-flatpak-x86_64
+                - build-flatpak-aarch64
+                - build-debian-x86_64
+                - build-debian-arm64
+              <<: *release-filters
+          # Early catalogue check, before the approval: a downgrade, an already
+          # catalogued version or a schema problem stops the release here.
+          - catalogue-precheck:
+              requires: [stage-publication]
+              <<: *release-filters
+          - hold-for-publication-approval:
+              type: approval
+              requires: [stage-publication, catalogue-precheck]
+              <<: *release-filters
+          - publish-reviewed:
+              requires: [hold-for-publication-approval]
+              <<: *release-filters
+          - catalogue-pr-dry-run:
+              requires: [publish-reviewed]
+              <<: *release-filters
+          # The same approval also opens the OpenCPN/plugins PR, once the
+          # Cloudsmith upload and the dry run have both succeeded.
+          - catalogue-pr-push:
+              name: catalogue-pr-auto
+              phase: upstream
+              context: opencpn-plugins-pr
+              requires: [catalogue-pr-dry-run]
+              <<: *release-filters
+
+    # Beta: tag push. Approval, then Cloudsmith beta.
+    tagged:
+        unless: << pipeline.parameters.only >>
+        jobs:
+          - build-android-arm64:
+              <<: *tag-filters
+          - build-macos-universal:
+              <<: *tag-filters
+          - build-msvc-wx32-2022:
+              <<: *tag-filters
+          - build-msvc-wx33-win64:
+              <<: *tag-filters
+          - build-flatpak-x86_64:
+              name: build-flatpak-x86_64-<< matrix.sdk >>
+              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              <<: *tag-filters
+          - build-flatpak-aarch64:
+              name: build-flatpak-aarch64-<< matrix.sdk >>
+              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+              <<: *tag-filters
+          - build-debian-x86_64:
+              name: build-debian-x86_64-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie, forky]}}
+              <<: *tag-filters
+          - build-debian-arm64:
+              name: build-debian-arm64-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie, forky]}}
+              <<: *tag-filters
+          - publication-stage:
+              requires: *all-builds
+              <<: *tag-filters
+          - hold-for-release-approval:
+              type: approval
+              requires: [publication-stage]
+              <<: *tag-filters
+          - publication-upload:
+              requires: [hold-for-release-approval]
+              <<: *tag-filters
+
+    # Test builds: trigger a pipeline with the "only" parameter set. Builds only,
+    # on any branch; nothing is staged, uploaded or released.
+    selected:
+        when: << pipeline.parameters.only >>
+        jobs:
+          - build-android-arm64
+          - build-macos-universal
+          - build-msvc-wx32-2022
+          - build-msvc-wx33-win64
+          - build-flatpak-x86_64:
+              name: build-flatpak-x86_64-<< matrix.sdk >>
+              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+          - build-flatpak-aarch64:
+              name: build-flatpak-aarch64-<< matrix.sdk >>
+              matrix: {parameters: {sdk: ["24.08", "25.08", "26.08"]}}
+          - build-debian-x86_64:
+              name: build-debian-x86_64-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie, forky]}}
+          - build-debian-arm64:
+              name: build-debian-arm64-<< matrix.release >>
+              matrix: {parameters: {release: [bookworm, trixie, forky]}}
+
 orbs:
-    cloudsmith: cloudsmith/cloudsmith@1.0.5
+    cloudsmith: cloudsmith/cloudsmith@3.0.0
     win: circleci/windows@5.1.0
     jq: circleci/jq@3.0.2
 
 commands:
+    skip-unless-selected:
+        # With the pipeline parameter "only" set, ends this job (successfully)
+        # unless its name contains one of the words. Does nothing otherwise.
+        steps:
+            - run:
+                name: Skip unless selected by the "only" parameter
+                command: |
+                  only="<< pipeline.parameters.only >>"
+                  if [ -z "$only" ]; then exit 0; fi
+                  for word in $only; do
+                    case "$CIRCLE_JOB" in *"$word"*) echo "Selected by \"$word\""; exit 0 ;; esac
+                  done
+                  echo "$CIRCLE_JOB is not selected by only=\"$only\"; skipping"
+                  circleci-agent step halt
     deploy-code:
+        # Staged publication (ci/PUBLISHING.md): prepares this platform's XML and
+        # tarball exactly as the upload used to, but keeps them for the
+        # publication-stage job instead of uploading. Nothing is uploaded until every
+        # platform has built and the whole set has passed its checks.
+        # The parameters are kept so existing jobs need no change; they are unused.
         parameters:
             install_python:
                 type: boolean
@@ -84,20 +271,51 @@ commands:
                 default: true
         steps:
             - when:
-                condition: <<pipeline.parameters.run_workflow_deploy>>
+                condition:
+                    equal: [master, << pipeline.git.branch >>]
                 steps:
-                - when:
-                    condition: <<parameters.install_python>>
-                    steps:
-                    - run: sudo apt install -y python3-pip
-                    - run: python3 -m pip install cloudsmith-cli
-                - when:
-                    condition: <<parameters.deploy_use_orb>>
-                    steps:
-                    - cloudsmith/ensure-api-key
-                    - cloudsmith/install-cli
-                - get-users-and-collaborators
-                - run: bash ci/cloudsmith-upload.sh
+                - retain-artifacts
+            - unless:
+                condition:
+                    equal: [master, << pipeline.git.branch >>]
+                steps:
+                - run:
+                    name: Stage package for publication
+                    command: |
+                      PUBLISH_STAGE_DIR="$(pwd)/publish" PIPELINE_NUMBER=<< pipeline.number >> bash ci/cloudsmith-upload.sh
+                - persist_to_workspace:
+                    root: .
+                    paths: [publish]
+                # Downloadable from this job's Artifacts tab, also in the
+                # "selected" workflow, which uploads nothing.
+                - store_artifacts:
+                    path: publish
+    retain-artifacts:
+        # Master release (weather_routing_pi's retain-artifacts): keep this job's
+        # tarball and XML exactly as built, for stage-publication. Nothing is changed
+        # or uploaded here.
+        steps:
+            - run:
+                name: Retain the package for the release
+                command: |
+                  mkdir -p "artifacts/$CIRCLE_JOB/package"
+                  cp build/*.tar.gz build/*.xml "artifacts/$CIRCLE_JOB/package/"
+                  ls -l "artifacts/$CIRCLE_JOB/package"
+            - store_artifacts:
+                path: artifacts
+            - persist_to_workspace:
+                root: .
+                paths: [artifacts]
+    publication-setup:
+        steps:
+            - checkout
+            - attach_workspace:
+                at: ~/ws
+            - run:
+                name: Install xmllint and PyYAML
+                command: |
+                  sudo apt-get update -qq && sudo apt-get install -y -qq libxml2-utils
+                  python3 -m pip install -q --user PyYAML==6.0.2
     get-collaborators:
       steps:
         - jq/install
@@ -134,36 +352,194 @@ commands:
 
 jobs:
 ## ---------------------
-## OpenCPN 5.8 Plugins
+## Publication (ci/PUBLISHING.md)
+## ---------------------
+    publication-stage:
+        docker:
+        - image: cimg/python:3.12
+        steps:
+        - publication-setup
+        - run:
+            name: Check every platform together and stage them
+            command: python3 ci/publish_stage.py ~/ws/publish ~/ws/staged
+        - persist_to_workspace:
+            root: ~/ws
+            paths: [staged]
+        - store_artifacts:
+            path: ~/ws/staged
+            destination: staged
+    publication-upload:
+        docker:
+        - image: cimg/python:3.12
+        steps:
+        - publication-setup
+        - run:
+            name: Install cloudsmith-cli
+            command: python3 -m pip install -q cloudsmith-cli
+        - when:
+            condition: << pipeline.parameters.run_workflow_deploy >>
+            steps:
+            - run:
+                name: Upload to Cloudsmith, all or nothing
+                command: python3 ci/publish_upload.py ~/ws/staged
+        - unless:
+            condition: << pipeline.parameters.run_workflow_deploy >>
+            steps:
+            - run:
+                name: Check only (run_workflow_deploy is false)
+                command: python3 ci/publish_upload.py ~/ws/staged --dry-run
+        - store_artifacts:
+            path: ~/ws/staged/published.json
+        - store_artifacts:
+            path: ~/ws/staged/rollback.json
+## ---------------------
+## Master release (ci/RELEASE-PIPELINE.md), from weather_routing_pi
+## ---------------------
+    publication-contracts:
+        docker:
+        - image: cimg/python:3.13
+        steps:
+        - checkout
+        - run:
+            name: Verify the release graph and the publication guards
+            command: |
+              sudo apt-get update && sudo apt-get install -y libxml2-utils
+              python3 -m pip install --user PyYAML==6.0.2
+              python3 ci/check-publication-config.py
+              python3 -m unittest discover -s ci/tests -v
+    publication-preflight:
+        docker:
+        - image: cimg/python:3.13
+        steps:
+        - checkout
+        - run:
+            name: Check product and publication destination before staging
+            command: python3 ci/check-publication-request.py --channel production
+    stage-publication:
+        docker:
+        - image: cimg/python:3.13
+        working_directory: ~/project
+        environment:
+            PUBLICATION_CHANNEL: production
+        steps:
+        - checkout
+        - attach_workspace:
+            at: .
+        - run:
+            name: Install offline catalogue schema validator and PyYAML
+            command: |
+              sudo apt-get update && sudo apt-get install -y libxml2-utils
+              python3 -m pip install --user PyYAML==6.0.2
+        - run:
+            name: Prepare the exact publication for review
+            command: bash ci/stage-reviewed-artifacts.sh
+        - store_artifacts:
+            path: reviewed-publication
+        - persist_to_workspace:
+            root: .
+            paths: [reviewed-publication]
+    publish-reviewed:
+        docker:
+        - image: cimg/python:3.13
+        working_directory: ~/project
+        steps:
+        - checkout
+        - attach_workspace:
+            at: .
+        - run:
+            name: Install deployment client
+            command: python -m pip install --user cloudsmith-cli
+        - run:
+            name: Publish the reviewed product to its repository
+            command: python3 ci/deploy-reviewed-artifacts.py reviewed-publication --channel production
+        - store_artifacts:
+            path: reviewed-publication
+    # Early catalogue check, before the publication approval: the same phase 1
+    # checks against OpenCPN/plugins as it is now. The tarball URLs aren't live
+    # yet, which only warns. Its output is for review only; the PR job compares
+    # against the post-upload dry run, so a long wait at the hold is harmless.
+    catalogue-precheck:
+        docker:
+        - image: cimg/python:3.13
+        working_directory: ~/project
+        steps:
+        - checkout
+        - attach_workspace:
+            at: .
+        - run:
+            name: Install catalogue schema validator
+            command: sudo apt-get update && sudo apt-get install -y libxml2-utils
+        - run:
+            name: Check the OpenCPN/plugins branch before approval (nothing pushed)
+            command: |
+              python3 ci/catalogue-pull-request.py prepare reviewed-publication catalogue-precheck \
+                --base "<< pipeline.parameters.catalogue_base >>" --url-wait 0
+        - store_artifacts:
+            path: catalogue-precheck
+    # Phase 1: simulate the OpenCPN/plugins PR from the exact files just
+    # published. No secrets; nothing is pushed.
+    catalogue-pr-dry-run:
+        docker:
+        - image: cimg/python:3.13
+        working_directory: ~/project
+        steps:
+        - checkout
+        - attach_workspace:
+            at: .
+        - run:
+            name: Install catalogue schema validator
+            command: sudo apt-get update && sudo apt-get install -y libxml2-utils
+        - run:
+            name: Phase 1 - build and check the OpenCPN/plugins branch (dry run, nothing pushed)
+            command: |
+              python3 ci/catalogue-pull-request.py prepare reviewed-publication catalogue-pr \
+                --base "<< pipeline.parameters.catalogue_base >>"
+        - store_artifacts:
+            path: catalogue-pr
+        - persist_to_workspace:
+            root: .
+            paths: [catalogue-pr]
+    # Phase 3 (after the approval): push exactly the reviewed branch and open the PR.
+    catalogue-pr-push:
+        parameters:
+            phase: {type: enum, enum: [upstream]}
+        docker:
+        - image: cimg/python:3.13
+        working_directory: ~/project
+        steps:
+        - checkout
+        - attach_workspace:
+            at: .
+        - run:
+            name: Install catalogue schema validator
+            command: sudo apt-get update && sudo apt-get install -y libxml2-utils
+        - run:
+            name: Phase << parameters.phase >> - push branch to << pipeline.parameters.catalogue_fork >> and open PR
+            command: |
+              python3 ci/catalogue-pull-request.py push reviewed-publication catalogue-pr \
+                --phase "<< parameters.phase >>" \
+                --fork "<< pipeline.parameters.catalogue_fork >>"
+        - store_artifacts:
+            path: catalogue-pr-<< parameters.phase >>
+
+## ---------------------
+## Build jobs. Each starts with skip-unless-selected, which does nothing unless the
+## pipeline parameter "only" is set (see the "selected" workflow).
 ## ---------------------
     build-android-arm64:
         docker:
         - image: cimg/android:2023.12-ndk
         resource_class: large
         environment:
-        - OCPN_TARGET:  android-arm64
-        - DEPLOY_USE_ORB: true
-        - INSTALL_PYTHON: true
+            OCPN_TARGET: android-arm64
+            DEPLOY_USE_ORB: true
+            INSTALL_PYTHON: true
         steps:
+        - skip-unless-selected
         - checkout
         - run: chmod a+x ci/*.sh
         - run: bash ci/circleci-build-android-arm64.sh
-        - deploy-code:
-            install_python: true
-    build-android-armhf:
-        docker:
-        - image: cimg/android:2022.12-ndk
-        resource_class: large
-        environment:
-        - OCPN_TARGET:  android-armhf
-        - DEPLOY_USE_ORB: true
-        - INSTALL_PYTHON: true
-        steps:
-        - checkout
-        - run: chmod a+x ci/*.sh
-        - run: bash ci/circleci-build-android-armhf.sh
-        - deploy-code:
-            install_python: true
+        - deploy-code
     build-macos-universal:
         macos:
             xcode: 15.4.0
@@ -174,6 +550,7 @@ jobs:
             DEPLOY_USE_ORB: false
             INSTALL_PYTHON: false
         steps:
+        - skip-unless-selected
         - checkout
         - run: sudo chmod go+w /usr/local
         - restore_cache:
@@ -194,322 +571,129 @@ jobs:
               sh -c "otool -L build/*.dylib"
         - run: >
               sh -c "cat build/*.xml"
-        - deploy-code:
-            deploy_use_orb: false
-            install_python: false
+        - deploy-code
     build-msvc-wx32-2022:
         executor:
             name: win/server-2022
             shell: bash.exe
         environment:
-        - OCPN_TARGET: MSVC
-        - MSVC_VERSION: 2022
-        - WX_VER: 32
-        - DEPLOY_USE_ORB: false
+            OCPN_TARGET: MSVC
+            MSVC_VERSION: 2022
+            WX_VER: 32
+            DEPLOY_USE_ORB: false
+            CLOUDSMITH_PKG_EXT: gz
         steps:
+        - skip-unless-selected
         - checkout
         - run:
             privileged: False
             shell: cmd.exe
             command: ci\circleci-build-msvc.bat
-        - deploy-code:
-            deploy_use_orb: false
-    build-flatpak-aarch64-2208:
-        machine:
-            image: ubuntu-2404:current
-            resource_class: arm.medium
-        environment:
-        - OCPN_TARGET:  flatpak
-        - BUILD_ARCH: aarch64
-        - FLATPAK_BRANCH: stable
-        - CLOUDSMITH_PKG_EXT: gz
-        - SDK_VER: 22.08
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ci/*.sh
-        - run:
-            command: bash ci/circleci-build-flatpak.sh
         - deploy-code
-    build-flatpak-x86-2208:
-        machine:
-            image: ubuntu-2404:current
-        environment:
-        - OCPN_TARGET:  flatpak
-        - BUILD_ARCH: x86_64
-        - FLATPAK_BRANCH: stable
-        - CLOUDSMITH_PKG_EXT: gz
-        - SDK_VER: 22.08
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ci/*.sh
-        - run:
-            command: bash ci/circleci-build-flatpak.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-flatpak-aarch64-2408:
-        machine:
-            image: ubuntu-2404:current
-            resource_class: arm.medium
-        environment:
-        - OCPN_TARGET:  flatpak
-        - BUILD_ARCH: aarch64
-        - FLATPAK_BRANCH: stable
-        - CLOUDSMITH_PKG_EXT: gz
-        - SDK_VER: 24.08
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ci/*.sh
-        - run:
-            command: bash ci/circleci-build-flatpak.sh
-        - deploy-code
-    build-flatpak-aarch64-2508:
-        machine:
-            image: ubuntu-2404:current
-            resource_class: arm.medium
-        environment:
-        - OCPN_TARGET:  flatpak
-        - BUILD_ARCH: aarch64
-        - FLATPAK_BRANCH: stable
-        - CLOUDSMITH_PKG_EXT: gz
-        - SDK_VER: 25.08
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ci/*.sh
-        - run:
-            command: bash ci/circleci-build-flatpak.sh
-        - deploy-code
-    build-flatpak-x86-2408:
-        machine:
-            image: ubuntu-2404:current
-        environment:
-        - OCPN_TARGET:  flatpak
-        - BUILD_ARCH: x86_64
-        - FLATPAK_BRANCH: stable
-        - CLOUDSMITH_PKG_EXT: gz
-        - SDK_VER: 24.08
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ci/*.sh
-        - run:
-            command: bash ci/circleci-build-flatpak.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-debian-arm64-13-trixie:
-        machine:
-            image: ubuntu-2204:current
-            resource_class: arm.medium
-        environment:
-        - OCPN_TARGET=trixie-arm64
-        - DOCKER_IMAGE=arm64v8/debian:trixie
-        - BUILD_FLAGS=-j3
-        - BUILD_ENV=debian
-        - WX_VER: 32
-        - BUILD_GTK3: true
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ./ci/*.sh
-        - run:
-            command: ci/circleci-build-ubuntu-docker.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-debian-armhf-13-trixie:
-        machine:
-            image: ubuntu-2204:current
-            resource_class: arm.medium
-        environment:
-        - OCPN_TARGET=trixie-armhf
-        - DOCKER_IMAGE=arm32v7/debian:trixie
-        - BUILD_FLAGS=-j3
-        - BUILD_ENV=debian
-        - WX_VER: 32
-        - BUILD_GTK3: true
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ./ci/*.sh
-        - run:
-            command: ci/circleci-build-ubuntu-docker.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-debian-x86_64-13-trixie:
-        machine:
-            image: ubuntu-2404:current
-        environment:
-        - OCPN_TARGET: trixie
-        - BUILD_GTK3: true
-        - WX_VER: 32
-        - DEPLOY_USE_ORB: true
-        - BUILD_ENV=debian
-        - DOCKER_IMAGE=debian:trixie
-        steps:
-        - checkout
-        - run: chmod a+x ci/*.sh
-        - run:
-            command: ci/circleci-build-ubuntu-docker.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-debian-arm64-12-bookworm:
-        machine:
-            image: ubuntu-2204:current
-            resource_class: arm.medium
-        environment:
-        - OCPN_TARGET=bookworm-arm64
-        - DOCKER_IMAGE=arm64v8/debian:bookworm
-        - BUILD_FLAGS=-j3
-        - BUILD_ENV=debian
-        - WX_VER: 32
-        - BUILD_GTK3: true
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ./ci/*.sh
-        - run:
-            command: ci/circleci-build-ubuntu-docker.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-debian-armhf-12-bookworm:
-        machine:
-            image: ubuntu-2204:current
-            resource_class: arm.medium
-        environment:
-        - OCPN_TARGET=bookworm-armhf
-        - DOCKER_IMAGE=arm32v7/debian:bookworm
-        - BUILD_FLAGS=-j3
-        - BUILD_ENV=debian
-        - WX_VER: 32
-        - BUILD_GTK3: true
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ./ci/*.sh
-        - run:
-            command: ci/circleci-build-ubuntu-docker.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-debian-x86_64-12-bookworm:
-        machine:
-            image: ubuntu-2404:current
-        environment:
-        - OCPN_TARGET: bookworm
-        - BUILD_GTK3: true
-        - WX_VER: 32
-        - DEPLOY_USE_ORB: true
-        - BUILD_ENV=debian
-        - DOCKER_IMAGE=debian:bookworm
-        steps:
-        - checkout
-        - run: chmod a+x ci/*.sh
-        - run:
-            command: ci/circleci-build-ubuntu-docker.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-debian-armhf-11-bullseye:
-        machine:
-            image: ubuntu-2204:current
-            resource_class: arm.medium
-        environment:
-        - OCPN_TARGET=bullseye-armhf
-        - DOCKER_IMAGE=jongough/debian-armhf:bullseye
-        - BUILD_FLAGS=-j3
-        - BUILD_ENV=debian
-        - BUILD_GTK3: true
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ./ci/*.sh
-        - run:
-            command: ci/circleci-build-ubuntu-docker.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-debian-arm64-11-bullseye:
-        machine:
-            image: ubuntu-2204:current
-            resource_class: arm.medium
-        environment:
-        - OCPN_TARGET=bullseye-arm64
-        - DOCKER_IMAGE=arm64v8/debian:bullseye-backports
-        - BUILD_FLAGS=-j3
-        - BUILD_ENV=debian
-        - BUILD_GTK3: true
-        - DEPLOY_USE_ORB: true
-        steps:
-        - checkout
-        - run: chmod a+x ./ci/*.sh
-        - run:
-            command: ci/circleci-build-ubuntu-docker.sh
-            no_output_timeout: 30m
-        - deploy-code
-    build-debian-x86_64-11-bullseye:
-        docker:
-        - image: circleci/buildpack-deps:bullseye-scm
-        environment:
-        - OCPN_TARGET:  bullseye
-        - BUILD_GTK3: true
-        - DEPLOY_USE_ORB: true
-        - BUILD_ENV=debian
-        steps:
-        - checkout
-        - run: >
-            echo "deb-src http://ftp.us.debian.org/debian bullseye main"
-            | sudo tee -a /etc/apt/sources.list
-        - run: >
-            echo "deb-src http://ftp.us.debian.org/debian bullseye-updates main"
-            | sudo tee -a /etc/apt/sources.list
-        - run: cat /etc/apt/sources.list
-        - run: chmod a+x ci/*.sh
-        - run: ci/circleci-build-debian.sh
-        - deploy-code
-## KEEP needed for OpenCPN v5.8 Jammy wx32 build
-    build-ubuntu-x86_64-2204-jammy:
-        docker:
-        - image: cimg/base:edge-22.04
-        environment:
-        - BUILD_GTK3: true
-        - OCPN_TARGET: jammy
-        - WX_VER: 32
-        - DEPLOY_USE_ORB: true
-        - BUILD_ENV=ubuntu
-        steps:
-        - checkout
-        - run:
-            name: "Update apt sources"
-            command: |
-              echo "deb-src http://us.archive.ubuntu.com/ubuntu/ jammy main" | sudo tee -a /etc/apt/sources.list
-              echo "deb-src http://us.archive.ubuntu.com/ubuntu/ jammy-updates main" | sudo tee -a /etc/apt/sources.list
-              echo "deb [trusted=yes] https://ppa.launchpadcontent.net/opencpn/opencpn/ubuntu/ jammy main" | sudo tee -a /etc/apt/sources.list
-        - run: cat /etc/apt/sources.list
-        - run: chmod a+x ci/*.sh
-        - run: ci/circleci-build-debian.sh
-        - deploy-code
-## ---------------------
-## OpenCPN 5.6.2 Plugins
-## ---------------------
-
-## Appveyor doesn't build for Windows now.
-## If below is used, WinXT will not work.
-    build-msvc-2022:
+    build-msvc-wx33-win64:
         executor:
             name: win/server-2022
             shell: bash.exe
         environment:
-        - OCPN_TARGET: MSVC
-        - MSVC_VERSION: 2022
-        - WX_VER: 31
-        - WX_VER_PATCH: 2
-        - DEPLOY_USE_ORB: false
+            OCPN_TARGET: MSVC
+            BUILD_ARCH: x86_64
+            OCPN_ARCH: "64"
+            MSVC_VERSION: 2022
+            WX_VER: 33
+            DEPLOY_USE_ORB: false
+            CLOUDSMITH_PKG_EXT: gz
         steps:
+        - skip-unless-selected
         - checkout
         - run:
             privileged: False
             shell: cmd.exe
-            command: ci\circleci-build-msvc.bat
-        - deploy-code:
-            deploy_use_orb: false
-
-
+            command: ci\circleci-build-msvc-64.bat
+        - deploy-code
+    # Flatpak, one job per architecture; the workflows run it per SDK (matrix).
+    # 26.08 is the runtime for OpenCPN 5.16.
+    build-flatpak-x86_64:
+        parameters:
+            sdk: {type: string}
+        machine:
+            image: ubuntu-2404:current
+        environment:
+            OCPN_TARGET: flatpak
+            BUILD_ARCH: x86_64
+            FLATPAK_BRANCH: stable
+            CLOUDSMITH_PKG_EXT: gz
+            SDK_VER: << parameters.sdk >>
+            DEPLOY_USE_ORB: true
+        steps:
+        - skip-unless-selected
+        - checkout
+        - run: chmod a+x ci/*.sh
+        - run:
+            command: bash ci/circleci-build-flatpak.sh
+            no_output_timeout: 30m
+        - deploy-code
+    build-flatpak-aarch64:
+        parameters:
+            sdk: {type: string}
+        machine:
+            image: ubuntu-2404:current
+            resource_class: arm.medium
+        environment:
+            OCPN_TARGET: flatpak
+            BUILD_ARCH: aarch64
+            FLATPAK_BRANCH: stable
+            CLOUDSMITH_PKG_EXT: gz
+            SDK_VER: << parameters.sdk >>
+            DEPLOY_USE_ORB: true
+        steps:
+        - skip-unless-selected
+        - checkout
+        - run: chmod a+x ci/*.sh
+        - run:
+            command: bash ci/circleci-build-flatpak.sh
+            no_output_timeout: 30m
+        - deploy-code
+    # Debian, one job per architecture; the workflows run it per release (matrix).
+    # bookworm = 12, trixie = 13, forky = 14 (testing).
+    build-debian-x86_64:
+        parameters:
+            release: {type: string}
+        machine:
+            image: ubuntu-2404:current
+        environment:
+            OCPN_TARGET: << parameters.release >>
+            DOCKER_IMAGE: debian:<< parameters.release >>
+            BUILD_ENV: debian
+            BUILD_GTK3: true
+            WX_VER: 32
+            DEPLOY_USE_ORB: true
+        steps:
+        - skip-unless-selected
+        - checkout
+        - run: chmod a+x ci/*.sh
+        - run:
+            command: ci/circleci-build-ubuntu-docker.sh
+            no_output_timeout: 30m
+        - deploy-code
+    build-debian-arm64:
+        parameters:
+            release: {type: string}
+        machine:
+            image: ubuntu-2204:current
+            resource_class: arm.medium
+        environment:
+            OCPN_TARGET: << parameters.release >>-arm64
+            DOCKER_IMAGE: arm64v8/debian:<< parameters.release >>
+            BUILD_FLAGS: -j3
+            BUILD_ENV: debian
+            BUILD_GTK3: true
+            WX_VER: 32
+            DEPLOY_USE_ORB: true
+        steps:
+        - skip-unless-selected
+        - checkout
+        - run: chmod a+x ci/*.sh
+        - run:
+            command: ci/circleci-build-ubuntu-docker.sh
+            no_output_timeout: 30m
+        - deploy-code

@@ -9,9 +9,19 @@
 # BETA: Non-master branch with annotated tag
 # BETA: Master branch no tag
 # PROD: Master branch with annotated tag
+# CircleCI uses this script only for ALPHA and BETA. A tag pipeline goes to BETA
+# with the tag as version. Prod releases come from a push to master through
+# ci/RELEASE-PIPELINE.md, which does not use this script.
 #
 # If this script is used on CIRCLECI, TRAVIS or APPVEYOR it will upload the correct files to the chosen repository
 # If this script is used locally it will build the correct artifacts but will not do the upload
+#
+# Staged publication (ci/PUBLISHING.md): when PUBLISH_STAGE_DIR is set, the script
+# prepares the XML and tarball exactly as for an upload, then copies them with a
+# job.json manifest to $PUBLISH_STAGE_DIR/$CIRCLE_JOB and stops. The publication
+# jobs check every platform together and upload all or nothing.
+# PIPELINE_NUMBER (CircleCI << pipeline.number >>) gives every platform of one
+# pipeline the same alpha/beta version; without it the job number is used.
 #
 
 set -xe
@@ -22,87 +32,89 @@ ALPHA_REPO=${CLOUDSMITH_ALPHA_REPO:-'@CLOUDSMITH_USER@/@CLOUDSMITH_BASE_REPOSITO
 
 LOCAL_BUILD=false
 
-if [ "$CIRCLECI" ]; then
-    BUILD_ID=${CIRCLE_BUILD_NUM:-1}
-    BUILD_DIR=$HOME/project/build
-    BUILD_BRANCH=$CIRCLE_BRANCH
-    BUILD_TAG=$CIRCLE_TAG
+# Detect Windows explicitly
+if [[ "$OS" = "Windows_NT" ]]; then
+    WINDOWS_BUILD=true
+else
+    WINDOWS_BUILD=false
+fi
+
+# CircleCI Windows
+if [ "$CIRCLECI" ] && [ "$WINDOWS_BUILD" = true ]; then
+    BUILD_ID=${PIPELINE_NUMBER:-${CIRCLE_BUILD_NUM:-1}}
+    BUILD_DIR="$HOME/project/build"
+    BUILD_BRANCH="$CIRCLE_BRANCH"
+    BUILD_TAG="$CIRCLE_TAG"
+    PKG_EXT=${CLOUDSMITH_PKG_EXT:-'exe'}
+
+# CircleCI Linux
+elif [ "$CIRCLECI" ] && [ "$WINDOWS_BUILD" = false ]; then
+    BUILD_ID=${PIPELINE_NUMBER:-${CIRCLE_BUILD_NUM:-1}}
+    BUILD_DIR="$HOME/project/build"
+    BUILD_BRANCH="$CIRCLE_BRANCH"
+    BUILD_TAG="$CIRCLE_TAG"
     PKG_EXT=${CLOUDSMITH_PKG_EXT:-'deb'}
+
+# Travis CI (Linux only)
 elif [ "$TRAVIS" ]; then
     BUILD_ID=${TRAVIS_BUILD_NUM:-1}
-    BUILD_DIR=$TRAVIS_BUILD_DIR/build
-    BUILD_BRANCH=$TRAVIS_BRANCH
-    BUILD_TAG=$TRAVIS_TAG
+    BUILD_DIR="$TRAVIS_BUILD_DIR/build"
+    BUILD_BRANCH="$TRAVIS_BRANCH"
+    BUILD_TAG="$TRAVIS_TAG"
     if [ "$BUILD_BRANCH" = "$BUILD_TAG" ]; then
-        # Travis makes BUILD_BRANCH = BUILD_TAG so make BUILD_BRANCH ""
         BUILD_BRANCH=""
     fi
     PKG_EXT=${CLOUDSMITH_PKG_EXT:-'deb'}
-elif [ "$APPVEYOR" ]; then
-    BUILD_ID=${APPVEYOR_BUILD_NUMBER:-1}
-    BUILD_DIR=$(pwd)
-    BUILD_BRANCH=$APPVEYOR_REPO_BRANCH
-    BUILD_TAG=$APPVEYOR_REPO_TAG_NAME
-    PKG_EXT=${CLOUDSMITH_PKG_EXT:-'exe'}
+
+# Local Windows or Local Linux
 else
     BUILD_ID=${CIRCLE_BUILD_NUM:-1}
-    BUILD_DIR=.
-    BUILD_BRANCH=$CIRCLE_BRANCH
-    BUILD_TAG=$CIRCLE_TAG
-    PKG_EXT=${CLOUDSMITH_PKG_EXT:-'deb'}
+    BUILD_DIR="."
+    BUILD_BRANCH="$CIRCLE_BRANCH"
+    BUILD_TAG="$CIRCLE_TAG"
+    PKG_EXT=${CLOUDSMITH_PKG_EXT:-'exe'}
     LOCAL_BUILD=true
 fi
 
+
 set +x
-if [ -z "$CLOUDSMITH_API_KEY" ] && [ "$LOCAL_BUILD" = "false" ]; then
+if [ -z "$CLOUDSMITH_API_KEY" ] && [ "$LOCAL_BUILD" = "false" ] && [ -z "$PUBLISH_STAGE_DIR" ]; then
     echo 'Cannot deploy to cloudsmith, missing $CLOUDSMITH_API_KEY'
     exit 0
 fi
 set -x
 
-if [ "$CIRCLECI" ] || [ "$TRAVIS" ]; then
-    if [ "$DEPLOY_USE_ORB" != "true" ]; then
-        if pyenv versions 2>&1 >/dev/null; then
-          pyenv versions
-          version_1=$(python --version | cut -d '.' -f1 | cut -d ' ' -f2)
-          version_2=$(python --version | cut -d '.' -f2)
-          if [ $version_1 -lt 3 ] || [ $version_2 -lt 5 ]; then
-            sudo apt install software-properties-common
-            sudo apt update
-            sudo apt install -y python3.8 python3-pip
-            sudo rm /usr/bin/python3
-            sudo ln -s /usr/bin/python3.8 /usr/bin/python3
-          fi
-          python3 --version
-          sudo python3 -m pip install cloudsmith-cli
-          pyenv rehash
-        elif test -d $HOME/cs-venv; then
-            source $HOME/cs-venv/bin/activate
-            python -m pip install cloudsmith-cli
-        elif dnf --version 2>&1 >/dev/null; then
-            sudo dnf -y install python3-pip python3-setuptools
-            sudo python3 -m pip install -q cloudsmith-cli
-        elif apt-get --version 2>&1 >/dev/null; then
-            COUNTER=0
-            sudo apt install software-properties-common
-            sudo apt update
-            sudo apt install -y python3.8
-            sudo rm /usr/bin/python3
-            sudo ln -s /usr/bin/python3.8 /usr/bin/python3
-            until
-                sudo apt-get install python3-pip python3-setuptools
-            do
-                if [ "$COUNTER" -gt  "20" ]; then
-                    exit -1
-                fi
-                sleep 5
-                ((COUNTER++))
-            done
-            sudo python3 -m pip install --upgrade pip
-            sudo python3 -m pip install -q cloudsmith-cli
+# Dependency setup (not needed when only staging)
+if [ -n "$PUBLISH_STAGE_DIR" ]; then
+    echo "Staging only: cloudsmith-cli not installed"
+elif [ "$WINDOWS_BUILD" = true ]; then
+    echo "Windows build: installing cloudsmith-cli using py.exe"
+    py -3 -m pip install --upgrade pip
+    py -3 -m pip install cloudsmith-cli
+
+else
+    # Linux dependency setup
+    if [ "$CIRCLECI" ] || [ "$TRAVIS" ]; then
+        if [ "$DEPLOY_USE_ORB" != "true" ]; then
+            if pyenv versions 2>&1 >/dev/null; then
+                pyenv versions
+                python3 -m pip install cloudsmith-cli
+                pyenv rehash
+            elif test -d $HOME/cs-venv; then
+                source $HOME/cs-venv/bin/activate
+                python -m pip install cloudsmith-cli
+            elif dnf --version 2>&1 >/dev/null; then
+                sudo dnf -y install python3-pip python3-setuptools
+                sudo python3 -m pip install -q cloudsmith-cli
+            elif apt-get --version 2>&1 >/dev/null; then
+                sudo apt-get update
+                sudo apt-get install -y python3-pip python3-setuptools
+                sudo python3 -m pip install -q cloudsmith-cli
+            fi
         fi
     fi
 fi
+
 
 commit=$(git rev-parse --short=7 HEAD) || commit="unknown"
 tag=$(git tag --contains HEAD)
@@ -123,6 +135,9 @@ else
     tarball_name=@PACKAGE_NAME@-@PACKAGE_VERSION@-${PKG_TARGET}-@COMPOUND_ARCH_DASH@@PKG_TARGET_WX_VER@@PKG_BUILD_GTK@-${PKG_TARGET_VERSION}-tarball
 fi
 
+metadata_name=@PACKAGE_NAME@-@PACKAGE_VERSION@-@PKG_TARGET@-@COMPOUND_ARCH_DASH@@PKG_TARGET_WX_VER@@PKG_BUILD_GTK@-@PKG_TARGET_VERSION@-${OCPN_TARGET}-metadata
+pkg_name=opencpn-package-@PACKAGE@-@PACKAGE_VERSION@-@PKG_TARGET@-@COMPOUND_ARCH_DASH@@PKG_TARGET_WX_VER@@PKG_BUILD_GTK@-@PKG_TARGET_VERSION@-${OCPN_TARGET}.${PKG_EXT}
+
 if [ "$(ls $BUILD_DIR/*.${PKG_EXT})" ]; then
     pkg=$(ls $BUILD_DIR/*.${PKG_EXT})
 else
@@ -136,7 +151,7 @@ if [ "$BUILD_TAG" = "" ] && [ "$tag" != "" ]; then
     BUILD_TAG=$tag
     echo "Build tag: $BUILD_TAG"
 fi
-if [ "$BUILD_BRANCH" = "" ]; then
+if [ "$BUILD_BRANCH" = "" ] && [ "$TRAVIS" ]; then
     build_commit=$(git show -s --format=%d $BUILD_TAG)
     is_master=$(echo $build_commit | awk '/\/master/ {print}')
     if [ "$is_master" != "" ] || [ "$TRAVIS" ]; then
@@ -171,7 +186,7 @@ fi
 echo $VERSION
 echo $REPO
 
-if [ "$APPVEYOR" ] || [ $LOCAL_BUILD=true ]; then
+if [ "$APPVEYOR" ] || [ "$WINDOWS_BUILD" = true ]; then
     echo 'substituting xml file variables for windows build'
     while read line; do
         line=${line//--pkg_repo--/$REPO}
@@ -222,6 +237,42 @@ pwd
 ls -la
 ls -la ~/.
 
+if [ -n "$PUBLISH_STAGE_DIR" ]; then
+    # Staged publication: keep the prepared files for the publication jobs, upload nothing.
+    stage_dir="$PUBLISH_STAGE_DIR/${CIRCLE_JOB:-local}"
+    mkdir -p "$stage_dir"
+    cp "$xml" "$tarball" "$stage_dir/"
+    pkg_file=""
+    if [ "${PKG_EXT}" != "gz" ] && [ "$pkg" != "" ]; then
+        cp "$pkg" "$stage_dir/"
+        pkg_file=${pkg##*/}
+    fi
+    cat > "$stage_dir/job.json" <<JOBJSON
+{
+  "job": "${CIRCLE_JOB:-local}",
+  "package": "@PACKAGE_NAME@",
+  "plugin_version": "@PACKAGE_VERSION@",
+  "repository": "$REPO",
+  "version": "$VERSION",
+  "branch": "$BUILD_BRANCH",
+  "tag": "$BUILD_TAG",
+  "commit": "$commit",
+  "metadata_file": "${xml##*/}",
+  "metadata_name": "$metadata_name",
+  "metadata_summary": "@PACKAGE@ opencpn plugin metadata for automatic installation",
+  "tarball_file": "$tarball_basename",
+  "tarball_name": "$tarball_name",
+  "tarball_summary": "@PACKAGE@ opencpn plugin tarball for automatic installation",
+  "package_file": "$pkg_file",
+  "package_name": "$pkg_name",
+  "package_summary": "@PACKAGE@ .${PKG_EXT} installation package"
+}
+JOBJSON
+    cat "$stage_dir/job.json"
+    ls -l "$stage_dir"
+    exit 0
+fi
+
 # Find if file exists in directory
 function have_any() {
     [ $# -gt 0 ]
@@ -238,27 +289,27 @@ if [ ! -z ${LOCAL_DEPLOY+x} ]; then
     else
         echo "Directory ~/circleci-output not found"
     fi
-elif [ $LOCAL_BUILD = false ]; then
+elif [ "$LOCAL_BUILD" = false ]; then
 # Only upload if the owner did the pull request or a member of $COLLABORATORS.
     if [ "$CIRCLE_PROJECT_USERNAME" = "$CIRCLE_USERNAME" ] || [[ -n "${collab_users+1}"  && ! -z ${CIRCLE_USERNAME}  && "$collab_users" =~ "$git_user" ]]; then
-        cloudsmith push raw --republish --no-wait-for-sync \
-            --name @PACKAGE_NAME@-@PACKAGE_VERSION@-@PKG_TARGET@-@COMPOUND_ARCH_DASH@@PKG_TARGET_WX_VER@@PKG_BUILD_GTK@-@PKG_TARGET_VERSION@-${OCPN_TARGET}-metadata \
+        cloudsmith push raw $REPO --republish --no-wait-for-sync \
+            --name $metadata_name \
             --version ${VERSION} \
             --summary "@PACKAGE@ opencpn plugin metadata for automatic installation" \
-            $REPO $xml
+            $xml
 
-        cloudsmith push raw --republish --no-wait-for-sync \
+        cloudsmith push raw $REPO --republish --no-wait-for-sync \
             --name $tarball_name \
             --version ${VERSION} \
             --summary "@PACKAGE@ opencpn plugin tarball for automatic installation" \
-            $REPO $tarball
+            $tarball
 
         if [ "${PKG_EXT}" != "gz" ] && [ "$pkg" != "" ]; then
-            cloudsmith push raw --republish --no-wait-for-sync \
-                --name opencpn-package-@PACKAGE@-@PACKAGE_VERSION@-@PKG_TARGET@-@COMPOUND_ARCH_DASH@@PKG_TARGET_WX_VER@@PKG_BUILD_GTK@-@PKG_TARGET_VERSION@-${OCPN_TARGET}.${PKG_EXT} \
+            cloudsmith push raw $REPO --republish --no-wait-for-sync \
+                --name $pkg_name \
                 --version ${VERSION} \
                 --summary "@PACKAGE@ .${PKG_EXT} installation package" \
-                $REPO $pkg
+                $pkg
         fi
     fi
 fi
