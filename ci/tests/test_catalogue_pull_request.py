@@ -27,6 +27,7 @@ def module(name, filename):
 prepare = module("catalogue_prepare", "prepare-alpha-artifacts.py")
 embed = module("catalogue_embed", "embed-package-metadata.py")
 catalogue = module("catalogue_pr", "catalogue-pull-request.py")
+translations = module("catalogue_translations", "translations.py")
 SCHEMA = Path(__file__).parents[1] / "catalogue" / "ocpn-plugin.xsd"
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=master",
        "-c", "core.autocrlf=false"]
@@ -130,6 +131,8 @@ class CataloguePullRequest(unittest.TestCase):
                 item = tarfile.TarInfo("lib/" + library_for(job))
                 item.size = 7
                 output.addfile(item, io.BytesIO(b"library"))
+                for language in translations.languages():
+                    output.addfile(tarfile.TarInfo(f"share/locale/{language}/LC_MESSAGES/opencpn-{PACKAGE}.mo"))
             root = ET.Element("plugin", version="1")
             target = TARGETS[job]
             fields = {"name": PROFILE["name"], "version": version, "release": "0",
@@ -172,6 +175,40 @@ class CataloguePullRequest(unittest.TestCase):
         # Upstream itself is unchanged by a dry run.
         branches = subprocess.run(["git", "-C", str(self.upstream), "branch"], capture_output=True, text=True)
         self.assertEqual(branches.stdout.split(), ["*", "master"])
+
+    def add_old_android_entries(self):
+        """Android arm64 and armhf entries of an older release, and another plugin's."""
+        names = []
+        for arch in ("arm64", "armhf"):
+            TARGETS[arch] = (f"android-{arch}", "16", arch)
+            self.addCleanup(TARGETS.pop, arch, None)
+            for name, package in ((None, PACKAGE), ("Other", "other_pi")):
+                file = f"{package}-{self.OLD}-android-{arch}-16-android-{arch}.xml"
+                (self.upstream / "metadata" / file).write_text(catalogue_xml(self.OLD, arch, name), newline="\n")
+                names.append(file)
+        run("add", ".", cwd=self.upstream)
+        run("commit", "-qm", "android entries", cwd=self.upstream)
+        return sorted(name for name in names if name.startswith(PACKAGE))
+
+    def removed_android(self, report):
+        return sorted(item["file"] for item in report["removed"] if item["target"][0].startswith("android"))
+
+    def test_release_without_android_removes_the_old_android_entries(self):
+        old = self.add_old_android_entries()
+        TARGETS.pop("arm64"), TARGETS.pop("armhf")
+        output, report = self.dry_run(self.publication())
+        self.assertEqual(self.removed_android(report), old)
+        self.assertEqual(len(report["removed"]), len(TARGETS) + 2)   # nothing of the other plugin
+        self.assertFalse([line for line in report["changes"] if "other_pi" in line])
+        self.assertIn("no longer built for Android", (output / "pull-request.md").read_text())
+
+    def test_release_with_android_arm64_only_keeps_the_old_armhf_entry(self):
+        old = self.add_old_android_entries()
+        TARGETS.pop("armhf")
+        output, report = self.dry_run(self.publication())
+        self.assertEqual(self.removed_android(report), [name for name in old if "arm64" in name])
+        self.assertEqual(report["untouched_same_plugin"], [name for name in old if "armhf" in name])
+        self.assertNotIn("no longer built for Android", (output / "pull-request.md").read_text())
 
     def test_first_release_into_the_catalogue_only_adds(self):
         for path in (self.upstream / "metadata").glob(f"{PACKAGE}-*"):

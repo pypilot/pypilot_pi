@@ -41,6 +41,13 @@ def release_build_jobs():
     return jobs.build_jobs("release")
 
 
+def translations_problem(names):
+    spec = spec_from_file_location("translations", Path(__file__).with_name("translations.py"))
+    translations = module_from_spec(spec)
+    spec.loader.exec_module(translations)
+    return translations.problem(names)
+
+
 def value(root, field):
     text = (root.findtext(field) or "").strip()
     if not text:
@@ -90,6 +97,9 @@ def inspect_pair(directory, channel="production"):
             raise ValueError(f"Missing/duplicate {profile['name']} library: {archive}")
         if any(re.match(r"(?:lib)?g(?:test|mock)", PurePosixPath(item.name).name) for item in members):
             raise ValueError(f"Test library included: {archive}")
+        untranslated = translations_problem(item.name for item in members if item.isfile())
+        if untranslated:
+            raise ValueError(f"{archive.name}: {untranslated}")
         # The template's builds add metadata.xml at publication, not at build time.
         # If a build already embedded one, it must agree with the external XML.
         embedded_members = [item for item in members if item.name in ("metadata.xml", "./metadata.xml")]

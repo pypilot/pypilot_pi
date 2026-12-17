@@ -28,6 +28,7 @@ prepare = module("release_prepare", "prepare-alpha-artifacts.py")
 embed = module("release_embed", "embed-package-metadata.py")
 deploy = module("release_upload", "deploy-reviewed-artifacts.py")
 request = module("release_request", "check-publication-request.py")
+translations = module("release_translations", "translations.py")
 
 # Fixture build jobs and the platform each one builds. The tests use their own set,
 # independent of .circleci/config.yml, which is the plugin's only list of build jobs.
@@ -57,7 +58,7 @@ class Publication(unittest.TestCase):
         quiet.__enter__()
         self.addCleanup(quiet.__exit__, None, None, None)
 
-    def pair(self, job, version=VERSION, embedded=False, package=None, xml_name=None):
+    def pair(self, job, version=VERSION, embedded=False, package=None, xml_name=None, languages=None):
         """A raw build output: tarball (no metadata.xml unless embedded) and XML."""
         package = package or PROFILE["package"]
         directory = self.root / "artifacts" / job / "package"
@@ -65,7 +66,9 @@ class Publication(unittest.TestCase):
         archive = directory / f"{package}-{version}-{job}.tar.gz"
         with tarfile.open(archive, "w:gz") as output:
             for name, data in [("lib/" + library_for(job), b"original library bytes"),
-                               ("share/nested/data.png", b"original data bytes")]:
+                               ("share/nested/data.png", b"original data bytes"),
+                               *((f"share/locale/{language}/LC_MESSAGES/opencpn-{package}.mo", b"mo") for language in
+                                 (translations.languages() if languages is None else languages))]:
                 item = tarfile.TarInfo(name)
                 item.size = len(data)
                 output.addfile(item, io.BytesIO(data))
@@ -166,6 +169,23 @@ class Publication(unittest.TestCase):
         ET.ElementTree(root).write(metadata)
         with self.assertRaises(ValueError):
             prepare.inspect_pair(directory, "production")
+
+    def test_package_without_its_translations_is_rejected(self):
+        po = self.root / "po"
+        po.mkdir()
+        for language in ("de_DE", "fr_FR"):
+            (po / f"{language}.po").touch()
+        unix = [f"pkg/share/locale/{language}/LC_MESSAGES/opencpn-x.mo" for language in ("de_DE", "fr_FR")]
+        mac = [f"OpenCPN.app/Contents/Resources/{language}.lproj/opencpn-x.mo" for language in ("de_DE", "fr_FR")]
+        self.assertIsNone(translations.problem(unix, po))
+        self.assertIsNone(translations.problem(mac, po))
+        self.assertIn("no translations", translations.problem(["pkg/plugins/x.dll"], po))
+        self.assertIn("fr_FR", translations.problem(unix[:1], po))
+        self.assertIsNone(translations.problem([], self.root / "no-po"))
+        if translations.languages():
+            directory, _, _ = self.pair("build-msvc-wx32-2022", languages=[])
+            with self.assertRaisesRegex(ValueError, "no translations"):
+                prepare.inspect_pair(directory, "production")
 
     def test_incomplete_matrix_is_rejected(self):
         for job in sorted(TARGETS)[1:]:

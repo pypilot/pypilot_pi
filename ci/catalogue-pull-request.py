@@ -12,7 +12,8 @@ base branch, never from a fork that may be stale.
 
 Phases:
   dry-run    Phase 1. Clone upstream, make the branch (remove this plugin's
-             older XML for the same targets, add the new XML), run upstream's
+             older XML for the same targets, and all its Android XML when the
+             release has no Android build; add the new XML), run upstream's
              own PR checks and write the patch, XML files and PR text to an
              output directory kept as CircleCI artifacts. Nothing is pushed.
   upstream   Phase 3. Rebuild the branch, require it to match the reviewed
@@ -64,6 +65,11 @@ def field(root, name):
 
 def version_key(version):
     return tuple(int(part) if part.isdigit() else -1 for part in re.split(r"[.]", version))
+
+
+def is_android(target):
+    """Whether a (target, target-version, target-arch) is an Android one."""
+    return target[0].startswith("android")
 
 
 def sha256(data):
@@ -166,6 +172,8 @@ def check_urls(clone, paths, wait):
     """Run upstream's tools/check-metadata-urls, retrying while Cloudsmith syncs.
 
     Upstream code runs with a minimal environment so no token can leak to it.
+    It downloads every live tarball and can take minutes, so it runs once per file
+    and reports each one: CircleCI kills a step that prints nothing for too long.
     """
     tool = clone / "tools" / "check-metadata-urls"
     if not tool.is_file():
@@ -177,12 +185,18 @@ def check_urls(clone, paths, wait):
             env[name] = os.environ[name]
     deadline = time.monotonic() + wait
     while True:
-        result = subprocess.run([sys.executable, "-I", str(tool), *map(str, paths)], cwd=clone, env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if result.returncode == 0:
-            return True, result.stdout.strip()
-        if time.monotonic() >= deadline:
-            return False, result.stdout.strip()
+        live, log = True, []
+        for number, path in enumerate(paths, 1):
+            print(f"Checking URLs {number}/{len(paths)}: {path.name}", flush=True)
+            started = time.monotonic()
+            result = subprocess.run([sys.executable, "-I", str(tool), str(path)], cwd=clone, env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            passed = result.returncode == 0
+            print(f"  {'ok' if passed else 'not live yet, or checksum differs'} in {time.monotonic() - started:.0f} s", flush=True)
+            live = live and passed
+            log.append(f"{path.name}: {result.stdout.strip()}")
+        if live or time.monotonic() >= deadline:
+            return live, "\n".join(log)
         print("Catalogue URLs not reachable yet (Cloudsmith sync); retrying in 30 s", flush=True)
         time.sleep(30)
 
@@ -209,6 +223,7 @@ def build_branch(release, workdir, base, upstream_url, url_wait, require_live_ur
     if base not in BASE_BRANCHES:
         raise ValueError(f"Base branch must be one of {BASE_BRANCHES}")
     clone = Path(workdir) / "plugins"
+    print(f"Cloning {upstream_url} ({base})", flush=True)
     subprocess.run(["git", "clone", "--quiet", "--single-branch", "--branch", base, upstream_url,
                     str(clone)], check=True)
     base_sha = git(clone, "rev-parse", "HEAD").decode().strip()
@@ -220,6 +235,11 @@ def build_branch(release, workdir, base, upstream_url, url_wait, require_live_ur
 
     new_targets = {entry["target"] for entry in release["files"]}
     new_version = version_key(release["version"])
+    # A release holds a package from every build job in .circleci/config.yml, so one
+    # without Android means the plugin no longer builds it (tp-setup.py --android no).
+    # Its old Android entries would stay on offer for ever: remove them. An Android
+    # entry stays if the release still has another Android target (arm64 but no armhf).
+    android_dropped = not any(is_android(target) for target in new_targets)
     removed, untouched = [], []
     for path in sorted(metadata.glob("*.xml")):
         try:
@@ -229,14 +249,15 @@ def build_branch(release, workdir, base, upstream_url, url_wait, require_live_ur
         if field(root, "name") != release["name"]:
             continue
         target, old = tuple(field(root, key) for key in TRIPLE), field(root, "version")
-        if target not in new_targets:
+        dropped = android_dropped and is_android(target)
+        if target not in new_targets and not dropped:
             untouched.append(path.name)   # e.g. a platform this release no longer builds
             continue
         if not path.name.startswith(release["package"] + "-"):
             raise ValueError(f"{release['name']} entry with unexpected file name; refusing to delete {path.name}")
         if version_key(old) > new_version:
             raise ValueError(f"Refusing downgrade: catalogue has {old} for {'/'.join(target)}")
-        if version_key(old) == new_version:
+        if version_key(old) == new_version and not dropped:
             # The same plugin version from a different build (other tarball
             # URLs) must never replace what users already install. Only a
             # byte-identical file, i.e. this very release already merged, is
@@ -270,6 +291,7 @@ def build_branch(release, workdir, base, upstream_url, url_wait, require_live_ur
         info["warnings"].append("Upstream already contains exactly these files; nothing to publish")
         return clone, info
 
+    print(f"Checking {len(added)} metadata files against the catalogue schema", flush=True)
     info["checks"]["schema"] = schema_check(clone, added)
     whitespace = subprocess.run(["git", "-C", str(clone), "diff", "--cached", "--check"],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -289,7 +311,9 @@ def build_branch(release, workdir, base, upstream_url, url_wait, require_live_ur
 
     message = (f"{release['name']} {release['version']}: update catalogue metadata\n\n"
                f"Adds {len(added)} metadata files and removes {len(removed)} older "
-               f"{release['name']} entries for the same targets.\n")
+               f"{release['name']} entries.\n"
+               + ("This release has no Android build: the old Android entries are removed.\n"
+                  if any(is_android(item["target"]) for item in removed) and android_dropped else ""))
     name, email = identity
     git(clone, "-c", f"user.name={name}", "-c", f"user.email={email}",
         "commit", "--quiet", "--no-verify", "-m", message, capture=False)
@@ -303,6 +327,10 @@ def pull_request_text(release, info):
     title = f"{release['name']} {release['version']}"
     targets = "\n".join(f"- `{'/'.join(entry['target'])}` — `{entry['name']}`" for entry in release["files"])
     removed = "\n".join(f"- `{item['file']}` ({item['version']})" for item in info["removed"]) or "- none"
+    android = ""
+    if not any(is_android(entry["target"]) for entry in release["files"]) and \
+            any(is_android(item["target"]) for item in info["removed"]):
+        android = "\nThis plugin is no longer built for Android, so its Android entries are removed.\n"
     build = os.environ.get("CIRCLE_BUILD_URL", "")
     body = f"""{release['name']} {release['version']} catalogue update.
 
@@ -312,9 +340,9 @@ Source: {release['source_repository']} @ `{release['source_revision']}`.
 ### Added
 {targets}
 
-### Removed (older {release['name']} for the same targets)
+### Removed (older {release['name']} entries)
 {removed}
-
+{android}
 ### Checks run before opening this PR
 - xmllint against upstream `ocpn-plugin.xsd` and `ocpn-plugins.xsd`
 - upstream `tools/check-metadata-urls`

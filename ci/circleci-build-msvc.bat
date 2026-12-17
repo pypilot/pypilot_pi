@@ -60,18 +60,14 @@ echo Check if poedit has been installed
 poedit -version
 echo Done check
 
-rem vcpkg + gettext
-echo Install vcpkg
-set "VCPKG_ROOT=%CD%\vcpkg"
-git clone https://github.com/microsoft/vcpkg "%VCPKG_ROOT%"
-call "%VCPKG_ROOT%\bootstrap-vcpkg.bat"
-
-echo Install gettext
-"%VCPKG_ROOT%\vcpkg" install gettext:x64-windows
-echo Gettext installed.
-
-echo Verifying gettext tool paths:
-dir "%VCPKG_ROOT%\installed\x64-windows\tools\gettext\" 2>nul || echo WARNING: gettext tools directory not found at expected path
+rem Translations: win_deps.bat installs Poedit, whose msgfmt and msgmerge are on the PATH
+rem (EXTRA_PATH), where CMake finds them, as in circleci-build-msvc-64.bat. Without msgfmt
+rem the build silently makes a package with no translations, so stop here instead.
+where msgfmt
+if errorlevel 1 (
+  echo ERROR: msgfmt not found, the package would have no translations
+  exit /b 1
+)
 
 echo Create build environment
 
@@ -81,8 +77,6 @@ if "%MSVC_VERSION%"=="2019" (
     -DCMAKE_BUILD_TYPE=%CONFIGURATION% ^
     -DwxWidgets_LIB_DIR=%wxWidgets_LIB_DIR% ^
     -DwxWidgets_ROOT_DIR=%wxWidgets_ROOT_DIR% ^
-	-DGETTEXT_MSGMERGE_EXECUTABLE=%VCPKG_ROOT%/installed/x64-windows/tools/gettext/msgmerge.exe ^
-	-DGETTEXT_MSGFMT_EXECUTABLE=%VCPKG_ROOT%/installed/x64-windows/tools/gettext/msgfmt.exe ^
     ..
 ) else (
   cmake -A Win32 -G "Visual Studio 17 2022" ^
@@ -90,8 +84,6 @@ if "%MSVC_VERSION%"=="2019" (
     -DCMAKE_BUILD_TYPE=%CONFIGURATION% ^
     -DwxWidgets_LIB_DIR=%wxWidgets_LIB_DIR% ^
     -DwxWidgets_ROOT_DIR=%wxWidgets_ROOT_DIR% ^
-	-DGETTEXT_MSGMERGE_EXECUTABLE=%VCPKG_ROOT%/installed/x64-windows/tools/gettext/msgmerge.exe ^
-	-DGETTEXT_MSGFMT_EXECUTABLE=%VCPKG_ROOT%/installed/x64-windows/tools/gettext/msgfmt.exe ^
     ..
 )
 

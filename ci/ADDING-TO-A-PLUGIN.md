@@ -10,7 +10,12 @@ These steps copy testplugin_pi's release pipeline into another plugin. After the
 python tp-setup.py "../*_pi"                  # check: ready, copy (needs --copy), skip or FAIL
 python tp-setup.py --copy ../watchdog_pi       # run tp-copy, then check
 python tp-setup.py --copy --remove-obsolete ../watchdog_pi   # also git rm the files the template dropped
+python tp-setup.py --copy --armhf yes ../pypilot_pi         # also build for 32-bit Raspberry Pi and older systems
 ```
+
+`--armhf yes` adds build jobs the template dropped to the plugin's `.circleci/config.yml`, in every workflow: Debian armhf (bookworm, trixie), Ubuntu 22.04 (jammy) and Flatpak 22.08. `--armhf no` leaves them out. Without `--armhf`, a plugin that already has them keeps them, and a plugin whose old `config.yml` builds armhf gets a warning to choose. Debian 11 is not included: packages its builds need are no longer on the Debian servers, and one failed build blocks the whole release.
+
+Android is built for arm64 only (the armhf build is no longer added; a catalogue entry from an older armhf release stays until it is removed by hand). `--android no` leaves the Android build out of the plugin's `.circleci/config.yml`, for a plugin that doesn't work on Android; the catalogue PR of its next release then also removes its old Android entries, arm64 and armhf. `--android yes` puts the build back. It works with or without `--armhf yes`. Without `--android`, a plugin already on this pipeline keeps what it has; any other gets the Android builds.
 
 `--copy` runs tp-copy (option A below) and needs a plugin with no uncommitted changes, next to testplugin_pi. The script skips plugins that are not for this pipeline (Shipdriver template, weather_routing_pi, xweather_routing_pi, dashboard_tactics_pi, and ocpn_draw_pi and xgrib_pi, which are not ours) and refuses one whose identity can't be read from `CMakeLists.txt`. Comparing `CMakeLists.txt` with testplugin_pi's stays a manual step.
 
@@ -36,6 +41,7 @@ ci/prepare-publication-artifacts.py ci/stage-reviewed-artifacts.sh
 ci/validate-catalogue-packages.py   ci/publish_stage.py
 ci/publish_upload.py                ci/fetch-xml.sh
 ci/circleci_jobs.py                 ci/plugin_identity.py
+ci/translations.py
 ci/ocpn-plugins.xsd                 ci/ocpn-plugin.xsd
 ci/catalogue/ocpn-plugin.xsd        ci/tests/
 ci/RELEASE-PIPELINE.md              ci/PUBLISHING.md

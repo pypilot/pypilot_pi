@@ -16,6 +16,7 @@ This script refuses the whole release if anything is missing or inconsistent:
   * the XML <version> is not the plugin version, or its tarball-url is not the
     Cloudsmith download URL for this repository, name, version and file
   * the metadata.xml embedded in the tarball differs from the external XML
+  * the tarball lacks a translation the plugin has in po/ (translations.py)
   * two jobs produce the same catalogue target (target, target-version, arch)
 
 On success <staged-dir> holds the files and publication.json (channel, repository,
@@ -31,6 +32,9 @@ import sys
 import tarfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import translations  # noqa: E402
 
 CATALOGUE_FIELDS = ("name", "version", "release", "summary", "api-version", "open-source",
                     "author", "source", "description", "target", "target-version",
@@ -100,6 +104,10 @@ def check_job(job_dir, problems, xsd):
     try:
         if normalise(embedded_metadata(tar_path)) != normalise(raw):
             problems.append(f"{job_dir.name}: metadata.xml inside the tarball differs from {xml_path.name}")
+        with tarfile.open(tar_path, "r:gz") as tar:
+            untranslated = translations.problem(m.name for m in tar.getmembers() if m.isfile())
+        if untranslated:
+            problems.append(f"{job_dir.name}: {untranslated}")
     except (OSError, tarfile.TarError, ValueError) as error:
         problems.append(f"{job_dir.name}: cannot read tarball ({error})")
     if xsd and shutil.which("xmllint"):
